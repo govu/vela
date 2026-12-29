@@ -1,0 +1,92 @@
+namespace vela
+
+
+pub fn color(theme: i32, role: i32) -> i32 {
+    if theme == 0 {
+        if role == 0 { return 0x181819 }
+        if role == 1 { return 0x0e0e0f }
+        if role == 2 { return 0x19191a }
+        if role == 3 { return 0x29292b }
+        if role == 4 { return 0xf5f4f1 }
+        if role == 5 { return 0xaaaab2 }
+        if role == 6 { return 0xc6bbff }
+    }
+    if theme == 1 {
+        if role == 0 { return 0x12161e }
+        if role == 1 { return 0x191e29 }
+        if role == 2 { return 0x222937 }
+        if role == 3 { return 0x30394b }
+        if role == 4 { return 0xf2f5ff }
+        if role == 5 { return 0xa4aec1 }
+        if role == 6 { return 0xa6c7ff }
+    }
+    if theme == 2 {
+        if role == 0 { return 0x211e1e }
+        if role == 1 { return 0x292525 }
+        if role == 2 { return 0x342e2e }
+        if role == 3 { return 0x463d3b }
+        if role == 4 { return 0xfff8ee }
+        if role == 5 { return 0xc0aea4 }
+        if role == 6 { return 0xf2bc95 }
+    }
+    if theme == 3 {
+        if role == 0 { return 0xf1f1ee }
+        if role == 1 { return 0xfafaf8 }
+        if role == 2 { return 0xffffff }
+        if role == 3 { return 0xe4e6e3 }
+        if role == 4 { return 0x202323 }
+        if role == 5 { return 0x626866 }
+        if role == 6 { return 0x6857a9 }
+    }
+    if theme == 4 {
+        if role == 0 { return 0x10251f }
+        if role == 1 { return 0x0b1c18 }
+        if role == 2 { return 0x18312a }
+        if role == 3 { return 0x24473b }
+        if role == 4 { return 0xe5f6ec }
+        if role == 5 { return 0xa1c6b5 }
+        if role == 6 { return 0x79ebbb }
+    }
+    if theme == 5 {
+        if role == 0 { return 0xf3ebdc }
+        if role == 1 { return 0xfbf6ec }
+        if role == 2 { return 0xfffdf8 }
+        if role == 3 { return 0xe9dcc5 }
+        if role == 4 { return 0x35291e }
+        if role == 5 { return 0x665444 }
+        if role == 6 { return 0x93401d }
+    }
+    if theme == 6 {
+        if role == 0 { return 0x090909 }
+        if role == 1 { return 0x000000 }
+        if role == 2 { return 0x111111 }
+        if role == 3 { return 0x262626 }
+        if role == 4 { return 0xfafafa }
+        if role == 5 { return 0xb8b8b8 }
+        if role == 6 { return 0xffd166 }
+    }
+    if theme == 7 {
+        if role == 0 { return 0x211e2c }
+        if role == 1 { return 0x191721 }
+        if role == 2 { return 0x2b2739 }
+        if role == 3 { return 0x403950 }
+        if role == 4 { return 0xf7efff }
+        if role == 5 { return 0xc1b6d4 }
+        if role == 6 { return 0xe4afff }
+    }
+    -1
+}
+
+test "palette roles and bounds" {
+    assert color(0, 6) == 0xc6bbff
+    assert color(1, 6) == 0xa6c7ff
+    assert color(2, 6) == 0xf2bc95
+    assert color(3, 6) == 0x6857a9
+    assert color(4, 6) == 0x79ebbb
+    assert color(5, 6) == 0x93401d
+    assert color(6, 6) == 0xffd166
+    assert color(7, 6) == 0xe4afff
+    assert color(0, 0) == 0x181819
+    assert color(8, 0) == -1
+    assert color(0, 7) == -1
+}

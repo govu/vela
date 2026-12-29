@@ -1,0 +1,446 @@
+namespace vela
+
+enum Msg { Metric(i32), Page(i32), Theme(i32), Provider(i32), Input(str), Model(str), Url(str), Key(str), New, Thread(i32), Toggle, Send, Run, Save, SetMotion(bool), Size, Fold, Test }
+struct State {
+    meters:Vec<Meter> = []
+    marks:Vec<ui.ImageId> = []
+    metric:i32=0
+    active:i32=0
+    page: i32 = 0
+    theme: i32 = 0
+    provider: i32 = 0
+    thread: i32 = 1
+    count: i32 = 1
+    draft: str = ""
+    history:Vec<Turn> = []
+    result: str = ""
+    model: str = ""
+    url: str = ""
+    key: str = ""
+    project: str = "Vela"
+    note: str = ""
+    edit: bool = false
+    busy: bool = false
+    pending:i32=0
+    profiles:Vec<Profile> = []
+    logs:Vec<Vec<Turn>> = [[]]
+    drafts:Vec<str> = [""]
+    animated: bool = true
+    expanded: bool = false
+    art:ui.ImageId = ui.ImageId.none()
+    size: i32 = 15
+    face: u8 = 0
+    icons: u8 = 0
+    medium: u8 = 2
+}
+fn ink(s: State, role: i32) -> ui.Color { ui.Color.from_rgb(color(s.theme,role).to_u32(),1.0) }
+fn paint(s: State, role: i32, size: f32) -> ui.Style {
+    ui.Style { color: .Some(ink(s,role)), font: ui.Font.sized(size,s.face) }
+}
+fn btn(s: State, mut v: ui.View<Msg>, id: str, title: str, selected: bool, move action: Msg) {
+    let base = ui.Style { bg: .Some(if selected { ink(s,3) } else { ink(s,0).with_alpha(0.0) }), radius: 8.0, hover_bg: .Some(ink(s,3)), pressed_bg: .Some(ink(s,2)), pad: ui.Insets.all(9.0), ..paint(s,if selected {4} else {5},14.0) }
+    let st = if s.animated { ui.Style { animate:true,transition: .Curve(motion.LEAD.enter), ..base } } else { base }
+    v.button_styled(id,title,v.style(st),move action)
+}
+fn navigation(s:State,mut v:ui.View<Msg>,id:str,glyph:str,label:str,page:i32){
+    let selected=s.page==page
+    let tint=if selected {4}else{5}
+    v.row(id,ui.Box{gap:11.0,align:.Center,style:v.style(ui.Style{bg:.Some(ink(s,if selected{3}else{0})),hover_bg:.Some(ink(s,3)),pad:ui.Insets.all(9.0),radius:8.0,animate:s.animated,transition:if s.animated {.Curve(motion.LEAD.enter)}else{.Snap}})}) {mut v =>
+        v.on_click(.Page(page))
+        v.text("icon",glyph,v.style(ui.Style{font:ui.Font.sized(15.0,s.icons),color:.Some(ink(s,tint))}))
+        v.text("label",label,v.style(paint(s,tint,14.0)))
+    }
+}
+fn rule(s:State,mut v:ui.View<Msg>,key:str){
+    v.row(key,ui.Box{h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(ink(s,5).with_alpha(0.18))})}) {mut v =>v.space()}
+}
+fn provider_name(n:i32) -> str {
+    if n == 0 { return "Codex" }
+    if n == 1 { return "Claude Code" }
+    if n == 2 { return "Gemini CLI" }
+    api_name(n-3)
+}
+fn field_style(s:State, mut v:ui.View<Msg>) -> ui.FieldSpec {
+    ui.FieldSpec { h: .Fixed(40.0), style: v.style(ui.Style { bg: .Some(ink(s,2)), radius: 7.0, pad:ui.Insets.all(10.0), ..paint(s,4,14.0) }) }
+}
+fn tool(s:State,mut v:ui.View<Msg>,id:str,glyph:str,label:str,move action:Msg){
+    let tint=ui.Color.from_rgb(0x27423fu32,1.0)
+    let style=ui.Style{bg:.Some(tint.with_alpha(0.0)),hover_bg:.Some(tint.with_alpha(0.09)),pressed_bg:.Some(tint.with_alpha(0.16)),pad:ui.Insets.all(8.0),radius:8.0}
+    let st=v.style(if s.animated {ui.Style{animate:true,transition:.Curve(motion.LEAD.enter),..style}}else{style})
+    v.row(id,ui.Box{w:.Hug,style:st,gap:8.0,align:.Center}) {mut v =>
+        v.on_click(move action)
+        if id=="agent" {mark(s,mut v,s.provider)}else{v.text("icon",glyph,v.style(ui.Style{font:ui.Font.sized(15.0,s.icons),color:.Some(tint)}))}
+        if label!="" {v.text("label",label,v.style(ui.Style{font:ui.Font.sized(14.0,s.face),color:.Some(tint)}))}
+    }
+}
+fn draw(s:State, mut v:ui.View<Msg>){
+    let base = v.style(ui.Style { bg:.Some(ink(s,1)),animate:s.animated,transition:if s.animated {.Curve(motion.SWIFT.enter)}else{.Snap} })
+    let muted = v.style(paint(s,5,13.0))
+    let title = v.style(ui.Style{font:ui.Font.sized(21.0,s.medium),color:.Some(ink(s,4))})
+    let body = v.style(paint(s,4,s.size.to_f32()))
+    let glide=ui.Style{animate:s.animated,fade_enter:s.animated,fade_exit:s.animated,transition:if s.animated {.Curve(motion.GLIDE.enter)}else{.Snap}}
+    let nav = v.style(ui.Style { bg:.Some(ink(s,0)),pad:ui.Insets.all(18.0),..glide })
+    let pane = v.style(ui.Style { pad:ui.Insets.all(30.0),..glide })
+    let composer = v.style(ui.Style { bg:.Some(ink(s,2)),radius:18.0,pad:ui.Insets.all(15.0) })
+    let send = v.style(ui.Style { bg:.Some(ink(s,4)),radius:9.0,pad:ui.Insets.all(10.0),..paint(s,1,14.0) })
+    let width=v.width()
+    let height=v.height()
+    let home=s.page==0 && s.history.len()==0 && !s.expanded
+    if home {
+        let light=ui.Color.from_rgb(0xfffefbu32,0.97)
+        let dark=ui.Color.from_rgb(0x193231u32,1.0)
+        let tone=ui.Color.from_rgb(0x45615cu32,1.0)
+        let primary=v.style(ui.Style {color:.Some(dark),font:ui.Font.sized(15.0,s.medium)})
+        let card=v.style(ui.Style {bg:.Some(light),radius:22.0,shadow_blur:26.0,shadow_alpha:0.22,shadow_dy:7.0,pad:ui.Insets{left:14.0,right:14.0,top:10.0,bottom:12.0},clip_children:true,..glide})
+        let arrow=v.style(ui.Style {bg:.Some(dark),color:.Some(light),hover_bg:.Some(tone),pad:ui.Insets.all(10.0),radius:20.0,font:ui.Font.sized(18.0,s.icons)})
+        let cw=if width>755.0 {664.0}else{width-48.0}
+        v.stack("home",ui.Box {h:.Fill,style:v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0xc3d8ccu32,1.0))})}) {mut v =>
+            if !s.art.is_none(){v.image("lake",ui.Size{w:width,h:height},s.art)}
+            v.col("front",ui.Box{h:.Fill,align:.Center,style:pane}) {mut v =>
+                v.key(.Char{ch:117u32},ui.Mods{ctrl:true},.Page(6))
+        v.key(.Enter,ui.Mods{ctrl:true},.Send)
+                v.row("top",ui.Box{align:.Center,gap:10.0}) {mut v =>
+                    tool(s,mut v,"threads","","",.Fold)
+                    tool(s,mut v,"new","","",.New)
+                    tool(s,mut v,"prefs","","",.Page(5))
+                    tool(s,mut v,"usage","","Usage",.Page(6))
+                    v.space()
+                }
+                v.space()
+                v.col("sheet",ui.Box{w:.Fixed(cw),style:card,gap:12.0}) {mut v =>
+                    v.row("repo",ui.Box{align:.Center,gap:10.0}) {mut v =>
+                        v.text("folder","",v.style(ui.Style{font:ui.Font.sized(16.0,s.icons),color:.Some(tone)}))
+                        v.text("project",s.project,primary)
+                        v.space()
+                        tool(s,mut v,"changes","","Changes",.Page(1))
+                        tool(s,mut v,"trees","","Worktrees",.Page(3))
+                    }
+                    v.field("task","Describe a task",s.draft,ui.FieldSpec{h:.Fixed(49.0),style:v.style(ui.Style {color:.Some(dark),bg:.Some(light.with_alpha(0.0)),font:ui.Font.sized(17.0,s.face),pad:ui.Insets.all(6.0)})}) {move t=>.Input(move t)}
+                    v.row("actions",ui.Box{align:.Center,gap:12.0}) {mut v =>
+                        tool(s,mut v,"agent","",provider_name(s.provider),.Page(4))
+                        if s.provider<3{tool(s,mut v,"scope",if s.edit {""}else{""},if s.edit {"Allow edits"}else{"Read only"},.Toggle)}
+                        v.space()
+                        if width>540.0 {v.text("keys","Ctrl + Enter",v.style(ui.Style{font:ui.Font.sized(13.0,s.face),color:.Some(tone)}))}
+                        v.button_styled("send",if s.busy{""}else{""},arrow,.Send)
+                    }
+                    if s.note!="" {v.text("status",s.note,primary)}
+                }
+                v.space()
+                v.row("offset",ui.Box{h:.Fixed(115.0)}) {mut v => v.space()}
+            }
+        }
+        return
+    }
+    v.row("window",ui.Box{h:.Fill,style:base}) { mut v =>
+        v.key(.Char{ch:117u32},ui.Mods{ctrl:true},.Page(6))
+        v.key(.Enter,ui.Mods{ctrl:true},.Send)
+        v.key(.Escape,ui.Mods {},.Page(0))
+        v.key(.Char { ch:110u32 },ui.Mods { ctrl:true },.New)
+        if s.expanded && (width>845.0 || s.page==0) {
+            v.col("side",ui.Box{w:.Fixed(228.0),h:.Fill,gap:9.0,style:nav}) { mut v =>
+                v.row("brand-row",ui.Box{align:.Center}) {mut v =>v.text("brand","Vela",title);v.space();btn(s,mut v,"collapse","‹",false,.Fold)}
+                if s.project!="Vela" {v.text("root",s.project,muted)}
+                btn(s,mut v,"new","+   New thread",false,.New)
+                v.text("recent","Conversations",muted)
+                v.scroll("threads",ui.Box{h:.Fill}) {mut v =>
+                    v.col("list",ui.Box{gap:3.0}) {mut v =>
+                        for i in 0..s.count {
+                            let n=s.count-i
+                            let log=s.logs[(n-1).to_u64()]
+                            let label=if n==s.thread && s.history.len()>0 {s.history[0].text.clone()}else if log.len()>0 {log[0].text.clone()}else{"Thread $n"}
+                            v.row("thread$n",ui.Box{h:.Fixed(36.0),style:v.style(ui.Style{pad:ui.Insets.all(9.0),radius:8.0,clip_children:true,bg:.Some(if n==s.thread {ink(s,3)}else{ink(s,0)}),hover_bg:.Some(ink(s,3)),..glide})}) {mut v =>
+                                v.on_click(.Thread(n))
+                                v.text_box("label",label,.Fill,.Fixed(18.0),v.style(paint(s,if n==s.thread {4}else{5},14.0)))
+                            }
+                        }
+                    }
+                }
+                navigation(s,mut v,"changes","","Changes",1)
+                navigation(s,mut v,"commits","","History",2)
+                navigation(s,mut v,"trees","","Worktrees",3)
+                navigation(s,mut v,"providers","","Providers",4)
+                navigation(s,mut v,"usage","","Usage",6)
+                navigation(s,mut v,"appearance","","Appearance",5)
+            }
+        }
+        if width<610.0 && s.expanded && s.page==0 {return}
+        v.col("main${s.page}",ui.Box{h:.Fill,style:pane,gap:18.0}) { mut v =>
+            v.row("head",ui.Box{align:.Center,gap:14.0}) { mut v =>
+                btn(s,mut v,"fold",if s.expanded && (width>845.0 || s.page==0) {"‹"}else{"☰"},false,.Fold)
+                v.text("where",if s.page==0 {s.project}else if s.page==1 {"Changes"}else if s.page==2 {"History"}else if s.page==3 {"Worktrees"}else if s.page==4 {"Providers"}else if s.page==6 {"Usage"}else {"Appearance"},title)
+                v.space()
+                if s.page==0 && !s.expanded {btn(s,mut v,"changes-head","Changes",false,.Page(1));btn(s,mut v,"new-head","+   New thread",false,.New)}
+                if s.page!=0 { btn(s,mut v,"back","Back to thread",false,.Page(0)) }
+            }
+            if s.page==0 {
+                let room=width-if s.expanded && (width>845.0 || s.page==0) {288.0}else{60.0}
+                let measure=if room>736.0 {736.0}else{room}
+                v.col("conversation",ui.Box{align:.Center,h:.Fill,gap:14.0}) {mut v =>
+                if s.history.len()==0 { v.space() } else {
+                    v.scroll("log",ui.Box{h:.Fill,w:.Fixed(measure)}) {mut v =>
+                        v.col("messages",ui.Box{gap:28.0}) {mut v =>
+                            for i in 0u64..s.history.len() {
+                                let turn=s.history[i]
+                                if turn.user {
+                                    v.row("prompt${i}",ui.Box{justify:.End}) {mut v =>
+                                        v.col("bubble",ui.Box{w:.Hug,style:v.style(ui.Style{bg:.Some(ink(s,3)),pad:ui.Insets.all(14.0),radius:16.0,..glide})}) {mut v =>
+                                            v.text("content",turn.text,body)
+                                        }
+                                    }
+                                }else{
+                                    v.col("response${i}",ui.Box{gap:10.0,style:v.style(glide)}) {mut v =>
+                                        v.row("by",ui.Box{align:.Center,gap:8.0}) {mut v =>
+                                            mark(s,mut v,turn.provider)
+                                            v.text("author",provider_name(turn.provider),v.style(ui.Style{font:ui.Font.sized(14.0,s.medium),color:.Some(ink(s,5))}))
+                                        }
+                                        v.text_box("content",turn.text,.Fill,.Hug,body)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                v.col("compose",ui.Box{w:.Fixed(measure),style:v.style(ui.Style{border:.Some(ink(s,3)),border_w:1.0,bg:.Some(ink(s,2)),radius:22.0,pad:ui.Insets.all(12.0),..glide}),gap:8.0}) { mut v =>
+                    let spec=field_style(s,mut v)
+                    v.field("prompt","Describe a task",s.draft,spec) { move t => .Input(move t) }
+                    v.row("actions",ui.Box{align:.Center,gap:10.0}) { mut v =>
+                        mark(s,mut v,s.provider)
+                        btn(s,mut v,"provider",provider_name(s.provider),false,.Page(4))
+                        if s.provider<3 { btn(s,mut v,"permission",if s.edit {"Allow edits"}else{"Read only"},s.edit,.Toggle) } else { v.text("scope","Chat only",muted) }
+                        v.space()
+                        v.text("hint","Ctrl + Enter",muted)
+                        v.button_styled("send",if s.busy {""}else{""},v.style(ui.Style{bg:.Some(ink(s,4)),color:.Some(ink(s,1)),font:ui.Font.sized(17.0,s.icons),pad:ui.Insets.all(10.0),radius:19.0}),.Send)
+                    }
+                }
+                if s.history.len()==0 { v.space() }
+                }
+            } else if s.page==4 {
+                v.row("picker",ui.Box{gap:16.0,h:.Fill}) { mut v =>
+                    v.scroll("providers",ui.Box{w:.Fixed(210.0),h:.Fill}) { mut v =>
+                        v.col("entries",ui.Box{gap:3.0}) { mut v =>
+                            for i in 0..20i32 { if i==0 {v.text("agents","Local agents",muted)}; if i==3 {v.text("apis","Chat connections",muted)}; provider_row(s,mut v,i) }
+                        }
+                    }
+                    v.col("details",ui.Box{gap:12.0,w:if width>960.0 && !s.expanded {.Fixed(630.0)}else{.Fill},style:pane}) { mut v =>
+                        v.row("profile",ui.Box{align:.Center,gap:12.0}) {mut v =>
+                            mark(s,mut v,s.provider)
+                            v.text("name",provider_name(s.provider),title)
+                            v.space()
+                            if s.provider==s.active {v.text("active","In use",muted)}
+                        }
+                        let spec=ui.FieldSpec{h:.Fixed(33.0),style:v.style(ui.Style{bg:.Some(ink(s,1)),pad:ui.Insets{left:0.0,top:5.0,bottom:5.0,right:5.0},..paint(s,4,15.0)})}
+                        if s.provider>=3 {
+                            v.text("scope","Chat only. No access to workspace files.",muted)
+                            rule(s,mut v,"rule1")
+                            v.text("endpoint","Chat completions URL",muted)
+                            v.field("url","Endpoint",s.url,spec) { move t => .Url(move t) }
+                            rule(s,mut v,"rule2")
+                            v.text("env","API key   ·   Environment variable name only",muted)
+                            v.field("key","Variable name",s.key,spec) { move t => .Key(move t) }
+                        } else { v.text("account","Runs in the project folder using your local CLI account.",muted)
+                            v.text("binary",if s.provider==0 {"codex.exe   ·   codex login"}else if s.provider==1 {"claude.exe   ·   claude auth login"}else{"gemini.exe   ·   gemini"},body) }
+                        rule(s,mut v,"rule3")
+                        v.text("model-label","Model ID",muted)
+                        v.field("model",if s.provider<3 {"CLI default"}else{"Model name"},s.model,spec) { move t => .Model(move t) }
+                        rule(s,mut v,"rule4")
+                        v.row("save",ui.Box{gap:12.0}) { mut v =>
+                            v.space()
+                            if s.provider>=3 {btn(s,mut v,"test",if s.busy {"Testing…"}else{"Test connection"},false,.Test)}
+                            v.button_styled("apply","Save and use",send,.Save)
+                        }
+                    }
+                }
+            } else if s.page==6 {
+                usage_view(s,mut v,width-if s.expanded && width>845.0 {288.0}else{60.0})
+            } else if s.page==5 {
+                let available=width-if s.expanded && (width>845.0 || s.page==0) {288.0}else{60.0}
+                let measure=if available>712.0 {712.0}else{available}
+                let cols:i32=if measure<490.0 {2}else{4}
+                v.scroll("options",ui.Box{h:.Fill}) {mut v =>
+                    v.col("center",ui.Box{align:.Center}) {mut v =>
+                        v.col("preferences",ui.Box{w:.Fixed(measure),gap:18.0}) {mut v =>
+                            v.text("section","Workspace theme",body)
+                            let names:[str;8]=["Graphite","Midnight","Clay","Porcelain","Forest","Linen","Ink","Dusk"]
+                            let rows:i32=8/cols
+                            for j in 0..rows {
+                                v.row("row${j}",ui.Box{gap:12.0}) {mut v =>
+                                    for k in 0..cols {
+                                        let i=j*cols+k
+                                        let fg=ui.Color.from_rgb(color(i,4).to_u32(),1.0)
+                                        let bg=ui.Color.from_rgb(color(i,1).to_u32(),1.0)
+                                        let ac=ui.Color.from_rgb(color(i,6).to_u32(),1.0)
+                                        let edge=if s.theme==i {ink(s,6)}else{ink(s,5).with_alpha(0.28)}
+                                        let sample=ui.Style{radius:12.0,bg:.Some(bg),border:.Some(edge),border_w:if s.theme==i {2.0}else{1.0},pad:ui.Insets.all(14.0),hover_bg:.Some(ui.Color.from_rgb(color(i,2).to_u32(),1.0))}
+                                        v.col("sample${i}",ui.Box{w:.Fixed((measure+12.0)/cols.to_f32()-12.0),gap:12.0,style:v.style(if s.animated{ui.Style{animate:true,transition:.Curve(motion.LEAD.enter),..sample}}else{sample})}) {mut v =>
+                                            v.on_click(.Theme(i))
+                                            v.row("preview",ui.Box{align:.Center}) {mut v =>
+                                                v.text("letters","Aa",v.style(ui.Style{font:ui.Font.sized(26.0,s.medium),color:.Some(fg)}))
+                                                v.space()
+                                                v.text("dot",if i==s.theme {""}else{""},v.style(ui.Style{color:.Some(ac),font:ui.Font.sized(16.0,s.icons)}))
+                                            }
+                                            v.text("name",names[i.to_u64()],v.style(ui.Style{color:.Some(fg),font:ui.Font.sized(14.0,s.face)}))
+                                        }
+                                    }
+                                }
+                            }
+                            v.row("type",ui.Box{align:.Center}) {mut v =>
+                                v.text("font","Conversation text",body)
+                                v.space()
+                                btn(s,mut v,"size","Geist    ${s.size} px   ›",false,.Size)
+                            }
+                            v.row("motion",ui.Box{align:.Center}) {mut v =>
+                                v.text("motion-label","Interface motion",body)
+                                v.space()
+                                btn(s,mut v,"animate","Smooth",s.animated,.SetMotion(true))
+                                btn(s,mut v,"reduce","Reduced",!s.animated,.SetMotion(false))
+                            }
+                            v.text("preview-label","Preview",muted)
+                            v.col("demo",ui.Box{style:composer,gap:10.0}) {mut v =>
+                                v.text("sample-message","The workspace is ready. What would you like to change?",body)
+                                v.row("footer",ui.Box{align:.Center}) {mut v =>
+                                    v.text("agent",provider_name(s.provider),muted)
+                                    v.space()
+                                    btn(s,mut v,"return","Back to thread   ↑",false,.Page(0))
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.scroll("review",ui.Box{h:.Fill}) { mut v => v.text("git",s.result,body) }
+            }
+            if s.note!="" {v.text("status",s.note,muted)}
+        }
+    }
+}
+
+fn on(jobs:std.sync.Channel<Job>, replies:std.sync.Channel<Reply>,mut s:State, move msg:Msg, move cmds:ui.Cmds<Msg>)->ui.Cmds<Msg> {
+    match move msg {
+        .Page(i) => {
+            if s.page==4 && i!=4 {choose(mut s,s.active)}
+            if !s.busy {s.note=""}
+            if i>=1 && i<=3 {
+                if !s.busy {s.page=i; s.pending=i; s.result=""}else{s.note="Wait for the current task"}
+            }else{s.page=i;if i==0 {s.expanded=false}}
+        }
+        .New => {
+            if !s.busy {
+                choose(mut s,s.active)
+                s.logs.push([]);s.drafts.push("");s.count+=1
+                select_thread(mut s,s.count)
+                s.expanded=false
+            }
+        }
+        .Thread(n) => {if !s.busy {choose(mut s,s.active);select_thread(mut s,n);s.expanded=false}}
+        .Save => {
+            if s.busy {s.note="Wait for the current task"}
+            else if s.provider>=3 && validate_endpoint(s.url,s.key)!="" {s.note=validate_endpoint(s.url,s.key)}
+            else if !is_valid_key_env(s.key) {s.note="Use the name of an environment variable only"}
+            else {
+                s.active=s.provider
+                s.profiles[s.provider.to_u64()]=Profile{model:s.model.clone(),url:s.url.clone(),key:s.key.clone()}
+                s.page=0;s.note="";s.expanded=false
+            }
+        }
+        .Send => {if s.page==0 && !s.busy && s.draft.trim()!="" {if s.provider>=3 && s.model.trim()=="" {s.page=4;s.note="Enter a model ID first"}else{s.pending=5}}}
+        .Run => match replies.try_recv(){
+            .Ok(reply)=>{
+                if s.pending>=4 {
+                    let sample=reply.meter.clone()
+                    if s.url!=api_url(1) {sample.usd=0.0;sample.priced=0}
+                    record(mut s.meters[s.provider.to_u64()],sample)
+                }
+                let t=reply.text.clone()
+                s.busy=false
+                s.note=""
+                if s.pending==4 {s.note=move t}
+                else if s.pending==5 {s.history.push(Turn{url:s.url.clone(),user:false,provider:s.provider,text:move t})}
+                else{s.result=move t}
+                s.pending=0
+            }
+            .Err(_)=>cmds.after(std.time.millis(30),.Run)
+        }
+        .Metric(i)=>s.metric=i
+        .Theme(i) => s.theme=i
+        .Provider(i) => {if !s.busy {s.note=""; choose(mut s,i) }}
+        .Input(t) => s.draft=move t
+        .Model(t) => s.model=move t
+        .Url(t) => {if !s.busy {s.url=move t}}
+        .Key(t) => s.key=move t
+        .SetMotion(value) => s.animated=value
+        .Size => s.size=if s.size>=21 {13}else{s.size+1}
+        .Fold => s.expanded=!s.expanded
+        .Toggle => s.edit=!s.edit
+        .Test => {if !s.busy {s.pending=4}}
+    }
+    if !s.busy && s.pending!=0 {
+        let prompt=if s.pending==4 {"Reply with OK"}else{s.draft.clone()}
+        let prior:Vec<Turn> = []
+        if s.pending==5 && s.provider>=3 {
+            for turn in s.history {
+                if turn.provider!=s.provider || turn.url!=s.url {prior.clear()}else{prior.push(turn.clone())}
+            }
+        }
+        match jobs.try_send(Job{prior,kind:s.pending,provider:s.provider,prompt,model:s.model.clone(),url:s.url.clone(),key:s.key.clone(),edit:s.edit}) {
+            .Ok(_)=>{
+                if s.pending==5 {s.history.push(Turn{url:s.url.clone(),user:true,provider:s.provider,text:s.draft.clone()});s.draft=""}
+                s.busy=true;s.note="Working…";cmds.after(std.time.millis(30),.Run)
+            }
+            .Err(_)=>{s.pending=0;s.note="Worker unavailable"}
+        }
+    }
+    move cmds
+}
+fn select_thread(mut s:State,n:i32){
+    s.logs[(s.thread-1).to_u64()]=s.history.clone()
+    s.drafts[(s.thread-1).to_u64()]=s.draft.clone()
+    s.thread=n;s.page=0;s.note=""
+    s.history=s.logs[(n-1).to_u64()].clone()
+    s.draft=s.drafts[(n-1).to_u64()].clone()
+}
+fn artwork(mut sh:ui.Window,dir:str,file:str)->ui.ImageId needs {std.sys.Fs,ui.WindowHost}{
+    let bytes=std.sys.Fs.read_regular_bounded(std.path.join(dir,file),16000000u64) catch { _ => return ui.ImageId.none() }
+    let img=image.decode(bytes.view_of(),image.Caps {}) catch { _ => return ui.ImageId.none() }
+    sh.upload_image(img.pixels.view_of(),img.w.to_u64(),img.h.to_u64())
+}
+pub fn main()->u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    provide {std.tasks.PoolTasks,ui.WindowHost} {
+        let sh=ui.Window.open(1120.0,740.0,"Vela",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {})
+        if !sh.is_open(){return 2u8}
+        defer sh.close()
+        let exe=match std.sys.Env.arg(0u64){.Some(a)=>a,_=>"."}
+        let dir=std.path.parent_in(.Windows,exe) catch {_=>"."}
+        let state=State {art:artwork(mut sh,dir,"Sky.png")}
+        for i in 0..20i32 {state.marks.push(artwork(mut sh,dir,"marks/$i.png"))}
+        if sh.font(16u8,std.path.join(dir,"fonts/Geist.ttf"),ui.FACE_REGULAR){state.face=16u8}
+        if sh.font(17u8,"Segoe Fluent Icons",ui.FACE_REGULAR){state.icons=17u8}
+        if sh.font(18u8,std.path.join(dir,"fonts/Geist-Medium.ttf"),ui.FACE_MEDIUM){state.medium=18u8}
+        let path=restore_session(mut state)
+        state.meters=load_usage(path)
+        if path=="" {state.note="Unable to load session. Changes will not be saved."}
+        let scene=ui.Scene.new<Msg>(1120.0,740.0)
+        scope {
+            let env=std.sys.Env.snapshot()
+            let jobs=std.sync.Channel.new<Job>(2)
+            let replies=std.sync.Channel.new<Reply>(1)
+            let t:std.tasks.Task<(),std.tasks.NoError> = fork {
+                loop {
+                    let j=jobs.recv() catch {_=>break}
+                    if j.kind==0 {break}
+                    let meter=Meter{}
+                    let text=execute(j,env,mut meter)
+                    let out=Reply{text,meter}
+                    match replies.try_send(move out){.Ok(_)=>{},.Err(_)=>{}}
+                }
+            }
+            sh.run_with(mut scene,mut state,12u64,draw,|mut s,move msg,move cmds| on(jobs,replies,mut s,move msg,move cmds))
+            match jobs.send(Job{kind:0}){.Ok(_)=>{},.Err(_)=>{}}
+            std.tasks.Task.join_ok<()>(move t)
+            jobs.close_drain(|move j:Job|{})
+            replies.close_drain(|move r:Reply|{})
+        }
+        if !save_session(mut state,path) {return 3u8}
+        std.sys.Fs.write_atomic("$path.usage",std.bytes.of_str(std.json.encode(state.meters))) catch {_=>return 4u8}
+        0u8
+    }
+}

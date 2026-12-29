@@ -1,0 +1,27 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.25
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP/blood.zip"
+          Invoke-WebRequest https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914') { throw 'Unexpected Blood archive' }
+          Expand-Archive $archive "$env:RUNNER_TEMP/toolchain"
+          $compiler = Get-ChildItem "$env:RUNNER_TEMP/toolchain" -Filter blood.exe -Recurse | Select-Object -First 1
+          $compiler.DirectoryName >> $env:GITHUB_PATH
+      - name: Compile and test
+        shell: cmd
+        run: .\build-blood.cmd

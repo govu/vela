@@ -1,0 +1,94 @@
+namespace vela
+
+fn mark(s:State,mut v:ui.View<Msg>,n:i32){
+    if n<0 || n>=20 {return}
+    let img=s.marks[n.to_u64()]
+    if img.is_none(){return}
+    let light=s.theme==3 || s.theme==5 || (s.page==0 && s.history.len()==0 && !s.expanded)
+    let box=v.style(ui.Style{radius:6.0,pad:ui.Insets.all(3.0),bg:.Some(ui.Color.from_rgb(0x202025u32,if light {1.0}else{0.0}))})
+    v.row("mark",ui.Box{w:.Hug,style:box}) {mut v =>
+        v.image("logo",ui.Size{w:17.0,h:17.0},img)
+    }
+}
+fn provider_row(s:State,mut v:ui.View<Msg>,i:i32){
+    let selected=s.provider==i
+    let st=ui.Style{bg:.Some(ink(s,if selected {3}else{1})),radius:8.0,pad:ui.Insets.all(7.0),hover_bg:.Some(ink(s,3)),animate:s.animated,transition:if s.animated {.Curve(motion.LEAD.enter)}else{.Snap}}
+    v.row("provider$i",ui.Box{style:v.style(st),gap:9.0,align:.Center}) {mut v =>
+        v.on_click(.Provider(i))
+        mark(s,mut v,i)
+        v.text("label",provider_name(i),v.style(paint(s,if selected{4}else{5},14.0)))
+    }
+}
+fn gauge(s:State,mut v:ui.View<Msg>,label:str,value:u64,limit:u64,width:f32){
+    if limit==0 || value>limit {return}
+    let ratio=value.to_f32()/limit.to_f32()
+    let pct=(ratio*100.0+0.5).to_i32()
+    v.col(label,ui.Box{gap:8.0}) {mut v =>
+        v.row("labels",ui.Box{align:.Center,gap:10.0}) {mut v =>
+            v.text("label",label,v.style(paint(s,4,14.0)))
+            v.space()
+            v.text("count","$value / $limit",v.style(paint(s,5,13.0)))
+            v.text("percent","$pct%",v.style(paint(s,4,14.0)))
+        }
+        v.row("bar",ui.Box{h:.Fixed(12.0),style:v.style(ui.Style{bg:.Some(ink(s,3)),radius:6.0})}) {mut v =>
+            if value>0 {
+                v.row("fill",ui.Box{w:.Fixed(width*ratio),h:.Fixed(12.0),style:v.style(ui.Style{bg:.Some(ink(s,6)),radius:6.0,animate:s.animated,transition:if s.animated {.Curve(motion.GLIDE.enter)}else{.Snap}})}) {mut v =>v.space()}
+            }
+        }
+    }
+}
+fn usage_view(s:State,mut v:ui.View<Msg>,width:f32){
+    let w=if width>750.0 {750.0}else{width}
+    let muted=v.style(paint(s,5,14.0))
+    let strong=v.style(ui.Style{font:ui.Font.sized(18.0,s.medium),color:.Some(ink(s,4))})
+    v.scroll("usage",ui.Box{h:.Fill}) {mut v =>
+        v.col("align",ui.Box{align:.Center}) {mut v =>
+            v.col("report",ui.Box{w:.Fixed(w),gap:21.0}) {mut v =>
+                v.row("switch",ui.Box{align:.Center,gap:4.0}) {mut v =>
+                    v.text("workspace",s.project,muted)
+                    v.space()
+                    btn(s,mut v,"cost","Cost",s.metric==1,.Metric(1))
+                    btn(s,mut v,"tokens","Tokens",s.metric==0,.Metric(0))
+                    btn(s,mut v,"limits","Limits",s.metric==2,.Metric(2))
+                }
+                rule(s,mut v,"top")
+                v.text("caption",if s.metric==2 {"Last reported API limits · Not live subscription balances"}else if s.metric==1 {"Reported API costs · Missing prices are excluded"}else{"Workspace totals · Includes connection tests"},muted)
+                for i in 0..20i32 {
+                    let m=s.meters[i.to_u64()]
+                    if m.calls>0 || i==s.active {
+                        v.col("group$i",ui.Box{gap:16.0}) {mut v =>
+                            v.row("provider",ui.Box{gap:10.0,align:.Center}) {mut v =>
+                                mark(s,mut v,i)
+                                v.text("name",provider_name(i),strong)
+                                v.space()
+                                v.text("calls",if m.calls==1 {"1 attempt"}else{"${m.calls} attempts"},muted)
+                            }
+                            if s.metric==0 {
+                                let sum=m.input+m.output
+                                if sum>0 {
+                                    v.text("total","$sum tokens",strong)
+                                    gauge(s,mut v,"Input",m.input,sum,w)
+                                    gauge(s,mut v,"Output",m.output,sum,w)
+                                    v.text("coverage","Usage received for ${m.measured} of ${m.calls} attempts",muted)
+                                }else{v.text("none","No token counts reported",muted)}
+                            }else if s.metric==1 {
+                                if m.priced>0 {
+                                    let amount=std.text.fmt_f64_fixed(m.usd,6u64)
+                                    v.text("price","USD $amount",strong)
+                                    v.text("coverage","${m.priced} of ${m.calls} attempts priced",muted)
+                                }else{v.text("no-cost","No USD cost reported",muted)}
+                            }else{
+                                let rq=m.requests_left>0 && m.requests>0 && m.requests_left-1<=m.requests
+                                let tk=m.tokens_left>0 && m.tokens>0 && m.tokens_left-1<=m.tokens
+                                if rq {gauge(s,mut v,"Requests left",m.requests_left-1,m.requests,w)}
+                                if tk {gauge(s,mut v,"Tokens left",m.tokens_left-1,m.tokens,w)}
+                                if !rq && !tk {v.text("no-limits","No rate limits reported",muted)}
+                            }
+                            rule(s,mut v,"bottom")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

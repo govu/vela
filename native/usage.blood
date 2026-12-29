@@ -1,0 +1,89 @@
+namespace vela
+
+@derive(std.Json)
+struct Meter {
+    calls:u64=0
+    measured:u64=0
+    input:u64=0
+    output:u64=0
+    priced:u64=0
+    usd:f64=0.0
+    requests:u64=0
+    requests_left:u64=0
+    tokens:u64=0
+    tokens_left:u64=0
+}
+struct Reply { text:str, meter:Meter }
+
+fn read_usage(c:std.json.Cursor, mut m:Meter){
+    let u=c.field("usage") catch {_=>return}
+    let a=u.u64_or("prompt_tokens",u.u64_or("input_tokens",0u64) catch {_=>0u64}) catch {_=>0u64}
+    let b=u.u64_or("completion_tokens",u.u64_or("output_tokens",0u64) catch {_=>0u64}) catch {_=>0u64}
+    if a<10000000000u64 && b<10000000000u64 && a+b>0 {
+        m.input=a;m.output=b;m.measured=1
+    }
+    let cost=u.f64_or("cost",-1.0) catch {_=>-1.0}
+    if cost>=0.0 && cost<1000000.0 {m.usd=cost;m.priced=1}
+}
+fn read_limit(line:str,mut m:Meter){
+    let parts=line.split(":")
+    if parts.len()!=2 {return}
+    let value=std.num.parse_u64(parts[1].trim()) catch {_=>return}
+    if value>1000000000000u64 {return}
+    let name=std.text.ascii_lower_str(parts[0])
+    if name=="x-ratelimit-limit-requests" {m.requests=value}
+    if name=="x-ratelimit-remaining-requests" {m.requests_left=value+1}
+    if name=="x-ratelimit-limit-tokens" {m.tokens=value}
+    if name=="x-ratelimit-remaining-tokens" {m.tokens_left=value+1}
+}
+fn record(mut total:Meter,one:Meter){
+    total.calls+=1
+    total.measured+=one.measured
+    total.input+=one.input
+    total.output+=one.output
+    total.priced+=one.priced
+    total.usd+=one.usd
+    total.requests=one.requests;total.requests_left=one.requests_left
+    total.tokens=one.tokens;total.tokens_left=one.tokens_left
+}
+fn load_usage(path:str)->Vec<Meter> needs {std.sys.Fs}{
+    let empty:Vec<Meter> = []
+    for i in 0..20i32 {empty.push(Meter{})}
+    if path=="" {return empty}
+    let raw=std.sys.Fs.read_text("$path.usage") catch {_=>return empty}
+    let rows=std.json.decode<Vec<Meter>>(raw) catch {_=>return empty}
+    if rows.len()!=20 {return empty}
+    rows
+}
+fn codex_result(raw:str,mut meter:Meter)->str{
+    let out=""
+    for line in raw.lines(){
+        let c=std.json.Cursor.new(std.bytes.of_str(line))
+        let kind=c.str_or("type","") catch {_=>continue}
+        if kind=="turn.completed" {read_usage(c,mut meter)}
+        if kind=="item.completed" {
+            let item=c.field("item") catch {_=>continue}
+            let ty=item.str_or("type","") catch {_=>continue}
+            if ty=="agent_message" {
+                let text=item.str_or("text","") catch {_=>continue}
+                if out!="" {out.push("\n\n")}
+                out.push(text)
+            }
+        }
+    }
+    if out=="" {return "Codex returned no message"}
+    out
+}
+test "Codex only displays agent messages and reads real usage" {
+    let m=Meter{}
+    let text=codex_result("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"hello\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":27,\"output_tokens\":4}}",mut m)
+    assert text=="hello"
+    assert m.input==27 && m.output==4 && m.priced==0
+}
+test "Rate limit missing and zero are different" {
+    let m=Meter{}
+    read_limit("X-RateLimit-Limit-Tokens: 200",mut m)
+    assert m.tokens==200 && m.tokens_left==0
+    read_limit("x-ratelimit-remaining-tokens: 0",mut m)
+    assert m.tokens_left==1
+}

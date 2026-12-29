@@ -1,0 +1,8 @@
+*.exe
+*.dll
+*.pdb
+*.log
+/blood-*.png
+/dist/
+__pycache__/
+.env*

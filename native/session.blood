@@ -1,0 +1,54 @@
+namespace vela
+
+@derive(std.Json)
+struct Turn { url:str, user:bool, provider:i32, text:str }
+@derive(std.Json)
+struct Profile { model:str, url:str, key:str }
+@derive(std.Json)
+struct Session {
+    theme:i32
+    size:i32
+    animated:bool
+    provider:i32
+    profiles:Vec<Profile>
+    thread:i32
+    logs:Vec<Vec<Turn>>
+    drafts:Vec<str>
+}
+fn choose(mut s:State,i:i32){
+    let profile=s.profiles[i.to_u64()]
+    s.model=profile.model.clone()
+    s.key=profile.key.clone()
+    s.url=profile.url.clone()
+    s.provider=i
+}
+fn restore_session(mut s:State)->str needs {std.sys.Env,std.sys.Fs}{
+    for i in 0..20i32 {s.profiles.push(Profile{model:"",url:api_url(i-3),key:api_key(i-3)})}
+    let root=std.sys.Fs.resolve(".") catch {_=>return ""}
+    s.project=std.path.file_name_in(.Windows,root) catch {_=>root.clone()}
+    let .Some(local)=std.sys.Env.var_non_empty("LOCALAPPDATA") else {return ""}
+    let dir=std.path.join(local,"VelaBlood")
+    std.sys.Fs.make_dir_all(dir) catch {_=>return ""}
+    let name=std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(root)))
+    let path=std.path.join(dir,"$name.json")
+    let exists=std.sys.Fs.exists(path) catch {_=>return ""}
+    if !exists {return path}
+    let text=std.sys.Fs.read_text(path) catch {_=>return ""}
+    let d=std.json.decode<Session>(text) catch {_=>return ""}
+    if d.theme<0 || d.theme>=8 || d.size<13 || d.size>21 || d.provider<0 || d.provider>=20 || d.profiles.len()!=20 || d.thread<1 || d.thread.to_u64()>d.logs.len() || d.logs.len()!=d.drafts.len() || d.logs.len()>2147483647 {return ""}
+    s.theme=d.theme;s.size=d.size;s.animated=d.animated
+    s.profiles=d.profiles.clone()
+    s.active=d.provider;choose(mut s,d.provider)
+    s.logs=d.logs.clone();s.drafts=d.drafts.clone()
+    s.count=s.logs.len().to_i32();s.thread=d.thread
+    s.history=s.logs[(s.thread-1).to_u64()].clone()
+    s.draft=s.drafts[(s.thread-1).to_u64()].clone()
+    path
+}
+fn save_session(mut s:State,path:str)->bool needs {std.sys.Fs}{
+    if path=="" {return false}
+    select_thread(mut s,s.thread)
+    let data=Session{theme:s.theme,size:s.size,animated:s.animated,provider:s.active,profiles:s.profiles.clone(),thread:s.thread,logs:s.logs.clone(),drafts:s.drafts.clone()}
+    std.sys.Fs.write_atomic(path,std.bytes.of_str(std.json.encode(data))) catch {_=>return false}
+    true
+}

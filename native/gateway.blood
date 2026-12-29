@@ -1,0 +1,690 @@
+namespace vela
+
+/// Return the display name for a built-in provider catalog id (0..15), or "Custom" for 16.
+pub fn api_name(id: i32) -> str {
+    match (id) {
+        0 => "OpenAI",
+        1 => "OpenRouter",
+        2 => "Ollama (Local)",
+        3 => "LM Studio (Local)",
+        4 => "Groq",
+        5 => "DeepSeek",
+        6 => "Mistral AI",
+        7 => "xAI",
+        8 => "Google Gemini",
+        9 => "Together AI",
+        10 => "Fireworks AI",
+        11 => "Cerebras",
+        12 => "Perplexity",
+        13 => "Hugging Face Inference Providers",
+        14 => "SambaNova",
+        15 => "Novita AI",
+        16 => "Custom",
+        _ => "",
+    }
+}
+
+/// Return the OpenAI-compatible chat completions URL for a catalog id (0..15), or "" for 16/custom.
+pub fn api_url(id: i32) -> str {
+    match (id) {
+        0 => "https://api.openai.com/v1/chat/completions",
+        1 => "https://openrouter.ai/api/v1/chat/completions",
+        2 => "http://localhost:11434/v1/chat/completions",
+        3 => "http://localhost:1234/v1/chat/completions",
+        4 => "https://api.groq.com/openai/v1/chat/completions",
+        5 => "https://api.deepseek.com/chat/completions",
+        6 => "https://api.mistral.ai/v1/chat/completions",
+        7 => "https://api.x.ai/v1/chat/completions",
+        8 => "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        9 => "https://api.together.ai/v1/chat/completions",
+        10 => "https://api.fireworks.ai/inference/v1/chat/completions",
+        11 => "https://api.cerebras.ai/v1/chat/completions",
+        12 => "https://api.perplexity.ai/orchestrator/v1/chat/completions",
+        13 => "https://router.huggingface.co/v1/chat/completions",
+        14 => "https://api.sambanova.ai/v1/chat/completions",
+        15 => "https://api.novita.ai/v3/openai/chat/completions",
+        _ => "",
+    }
+}
+
+/// Return the default API key environment variable name for a catalog id (0..15), or "".
+pub fn api_key(id: i32) -> str {
+    match (id) {
+        0 => "OPENAI_API_KEY",
+        1 => "OPENROUTER_API_KEY",
+        2 => "",
+        3 => "",
+        4 => "GROQ_API_KEY",
+        5 => "DEEPSEEK_API_KEY",
+        6 => "MISTRAL_API_KEY",
+        7 => "XAI_API_KEY",
+        8 => "GEMINI_API_KEY",
+        9 => "TOGETHER_API_KEY",
+        10 => "FIREWORKS_API_KEY",
+        11 => "CEREBRAS_API_KEY",
+        12 => "PERPLEXITY_API_KEY",
+        13 => "HF_TOKEN",
+        14 => "SAMBANOVA_API_KEY",
+        15 => "NOVITA_API_KEY",
+        _ => "",
+    }
+}
+
+@derive(std.Json)
+priv struct ChatMessage {
+    role: str,
+    content: str,
+}
+
+@derive(std.Json)
+priv struct ChatRequest {
+    model: str,
+    messages: Vec<ChatMessage>,
+    stream: bool,
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if (b >= 65 && b <= 90) {
+        b + 32
+    } else {
+        b
+    }
+}
+
+priv fn eq_ascii_ci(a: str, b: str) -> bool {
+    if (a.len() != b.len()) {
+        return false
+    }
+    let n: u64 = a.len()
+    loop (i: u64 = 0) {
+        if (i >= n) {
+            return true
+        }
+        if (ascii_lower(a.byte(i)) != ascii_lower(b.byte(i))) {
+            return false
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn starts_with_ascii_ci(s: str, prefix: str) -> bool {
+    let n: u64 = prefix.len()
+    if (s.len() < n) {
+        return false
+    }
+    loop (i: u64 = 0) {
+        if (i >= n) {
+            return true
+        }
+        if (ascii_lower(s.byte(i)) != ascii_lower(prefix.byte(i))) {
+            return false
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_ascii_hex(b: u8) -> bool {
+    is_ascii_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+}
+
+priv fn is_host_char(b: u8) -> bool {
+    is_ascii_alpha(b) || is_ascii_digit(b) || b == 46 || b == 45 || b == 95
+}
+
+fn is_valid_key_env(name: str) -> bool {
+    let n: u64 = name.len()
+    loop (i: u64 = 0) {
+        if (i >= n) {
+            return true
+        }
+        let b: u8 = name.byte(i)
+        let ok: bool = b == 95 || is_ascii_alpha(b) || (i > 0 && is_ascii_digit(b))
+        if (!ok) {
+            return false
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_ascii_graphic_str(s: str) -> bool {
+    let n: u64 = s.len()
+    if (n == 0) {
+        return false
+    }
+    loop (i: u64 = 0) {
+        if (i >= n) {
+            return true
+        }
+        let b: u8 = s.byte(i)
+        if (b < 33 || b > 126) {
+            return false
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn parse_u64_strict(s: str) -> Option<u64> {
+    if (s.is_empty()) {
+        return .None
+    }
+    let v: u64 = std.num.parse_u64(s) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(v)
+}
+
+priv fn is_valid_ipv4(host: str) -> bool {
+    let parts: Vec<str> = host.split(".")
+    if (parts.len() != 4) {
+        return false
+    }
+    loop (i: u64 = 0) {
+        if (i >= 4) {
+            return true
+        }
+        let p: str = parts[i]
+        if (p.is_empty() || p.len() > 3) {
+            return false
+        }
+        let .Some(v) = parse_u64_strict(p) else {
+            return false
+        }
+        if (v > 255) {
+            return false
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn is_ipv4_loopback(host: str) -> bool {
+    if (!is_valid_ipv4(host)) {
+        return false
+    }
+    let parts: Vec<str> = host.split(".")
+    let .Some(first) = parse_u64_strict(parts[0]) else {
+        return false
+    }
+    first == 127
+}
+
+priv fn hex_group_value(g: str) -> Option<u64> {
+    if (g.is_empty() || g.len() > 4) {
+        return .None
+    }
+    let n: u64 = g.len()
+    loop (i: u64 = 0, acc: u64 = 0) {
+        if (i >= n) {
+            return .Some(acc)
+        }
+        let b: u8 = g.byte(i)
+        if (!is_ascii_hex(b)) {
+            return .None
+        }
+        let d: u64 = if (b >= 48 && b <= 57) {
+            (b - 48).to_u64()
+        } else if (b >= 65 && b <= 70) {
+            (b - 55).to_u64()
+        } else {
+            (b - 87).to_u64()
+        }
+        continue(i + 1, acc * 16 + d)
+    }
+}
+
+priv fn check_ipv6_groups(part: str) -> (bool, u64, bool) {
+    if (part.is_empty()) {
+        return (true, 0, true)
+    }
+    let segs: Vec<str> = part.split(":")
+    let count: u64 = segs.len()
+    loop (i: u64 = 0, all_zero_except_last_one: bool = true) {
+        if (i >= count) {
+            return (true, count, all_zero_except_last_one)
+        }
+        let g: str = segs[i]
+        let .Some(val) = hex_group_value(g) else {
+            return (false, 0, false)
+        }
+        let is_last: bool = i + 1 == count
+        let next_ok: bool = if (is_last) {
+            all_zero_except_last_one && val == 1
+        } else {
+            all_zero_except_last_one && val == 0
+        }
+        continue(i + 1, next_ok)
+    }
+}
+
+priv fn parse_ipv6_loopback(host: str) -> (bool, bool) {
+    if (host.is_empty()) {
+        return (false, false)
+    }
+    let dbl: u64 = host.find("::") catch {
+        NotFound { .. } => {
+            let (ok, count, loop_tail) = check_ipv6_groups(host)
+            return (ok && count == 8, ok && count == 8 && loop_tail)
+        }
+    }
+    let left: str = host[0..dbl].clone()
+    let right: str = host[(dbl + 2)..host.len()].clone()
+    if (right.contains("::")) {
+        return (false, false)
+    }
+    let (lok, lcount, lzero) = check_ipv6_groups(left)
+    let (rok, rcount, rtail) = check_ipv6_groups(right)
+    if (!lok || !rok) {
+        return (false, false)
+    }
+    if (lcount + rcount >= 8) {
+        return (false, false)
+    }
+    let left_all_zero: bool = if (lcount == 0) { true } else { lzero }
+    let is_loop: bool = left_all_zero && rcount > 0 && rtail
+    (true, is_loop)
+}
+
+/// Validate that url is HTTPS or loopback HTTP with a valid host/port and key_name is a valid env var name.
+/// Returns "" on success, or an error message on failure.
+fn validate_endpoint(url: str, key_name: str) -> str {
+    let bad: str = "Expected HTTPS or loopback HTTP with a valid host and port"
+    let n: u64 = url.len()
+    loop (i: u64 = 0) {
+        if (i >= n) {
+            break
+        }
+        let b: u8 = url.byte(i)
+        if (b == 35 || b == 92 || b < 32 || b == 127 || b == 32) {
+            return bad
+        }
+        continue(i + 1)
+    }
+    let sep: u64 = url.find("://") catch {
+        NotFound { .. } => return bad,
+    }
+    let scheme: str = url[0..sep].clone()
+    let rest: str = url[(sep + 3)..n].clone()
+    let rest_len: u64 = rest.len()
+    let auth_end: u64 = loop (j: u64 = 0) {
+        if (j >= rest_len) {
+            break rest_len
+        }
+        let rb: u8 = rest.byte(j)
+        if (rb == 47 || rb == 63) {
+            break j
+        }
+        continue(j + 1)
+    }
+    let authority: str = rest[0..auth_end].clone()
+    if (authority.is_empty()) {
+        return bad
+    }
+    let host: str = ""
+    let suffix: str = ""
+    let is_ipv6_loop: bool = false
+    if (authority.starts_with("[")) {
+        let close: u64 = authority.find("]") catch {
+            NotFound { .. } => return bad,
+        }
+        host = authority[1..close].clone()
+        suffix = authority[(close + 1)..authority.len()].clone()
+        let (v6_ok, v6_loop) = parse_ipv6_loopback(host)
+        if (!v6_ok) {
+            return bad
+        }
+        is_ipv6_loop = v6_loop
+    } else {
+        let colon: u64 = authority.find(":") catch {
+            NotFound { .. } => authority.len(),
+        }
+        host = authority[0..colon].clone()
+        suffix = authority[colon..authority.len()].clone()
+        if (host.is_empty()) {
+            return bad
+        }
+        let hlen: u64 = host.len()
+        loop (k: u64 = 0) {
+            if (k >= hlen) {
+                break
+            }
+            if (!is_host_char(host.byte(k))) {
+                return bad
+            }
+            continue(k + 1)
+        }
+    }
+    if (!suffix.is_empty()) {
+        if (!suffix.starts_with(":")) {
+            return bad
+        }
+        let port_str: str = suffix[1..suffix.len()].clone()
+        let .Some(port) = parse_u64_strict(port_str) else {
+            return bad
+        }
+        if (port == 0 || port > 65535) {
+            return bad
+        }
+    }
+    let local: bool = eq_ascii_ci(host, "localhost") || is_ipv4_loopback(host) || is_ipv6_loop
+    let scheme_ok: bool = eq_ascii_ci(scheme, "https") || (local && eq_ascii_ci(scheme, "http"))
+    if (!scheme_ok) {
+        return bad
+    }
+    if (!is_valid_key_env(key_name)) {
+        return "Invalid API key environment variable name"
+    }
+    ""
+}
+
+priv fn extract_json_error(c: std.json.Cursor) -> Option<str> {
+    let err_opt: Option<std.json.Cursor> = c.opt_field("error") catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let .Some(err_cur) = err_opt else {
+        return .None
+    }
+    let msg_opt: Option<str> = err_cur.opt_str("message") catch {
+        std.json.Bad { .. } => .None,
+    }
+    if (msg_opt is .Some(msg)) {
+        return .Some("Gateway error: $msg")
+    }
+    let as_s: str = err_cur.as_str() catch {
+        std.json.Bad { .. } => return .Some("Gateway error: request failed"),
+    }
+    .Some("Gateway error: $as_s")
+}
+
+priv fn decode_chat_payload(data: str, mut out: str, mut meter:Meter) -> (bool, str) {
+    let c: std.json.Cursor = std.json.Cursor.new(std.bytes.of_str(data))
+    if (extract_json_error(c) is .Some(err_msg)) {
+        return (false, err_msg)
+    }
+    read_usage(c,mut meter)
+    let choices: std.json.Cursor = c.field("choices") catch {
+        std.json.Bad { .. } => return (false, "Missing chat choices"),
+    }
+    let choice: std.json.Cursor = choices.index(0) catch {
+        std.json.Bad { .. } => return (false, ""),
+    }
+    let msg_opt: Option<std.json.Cursor> = choice.opt_field("delta") catch {
+        std.json.Bad { .. } => .None,
+    }
+    let target_opt: Option<std.json.Cursor> = if (msg_opt.is_some()) {
+        msg_opt
+    } else {
+        choice.opt_field("message") catch {
+            std.json.Bad { .. } => .None,
+        }
+    }
+    if (target_opt is .Some(target)) {
+        let content_opt: Option<str> = target.opt_str("content") catch {
+            std.json.Bad { .. } => .None,
+        }
+        if (content_opt is .Some(piece)) {
+            if (!piece.is_empty()) {
+                out.push(piece)
+            }
+        }
+    }
+    let finish_opt: Option<std.json.Cursor> = choice.opt_field("finish_reason") catch {
+        std.json.Bad { .. } => .None,
+    }
+    let is_finished: bool = if (finish_opt is .Some(fr)) {
+        let k: std.json.Kind = fr.kind() catch {
+            std.json.Bad { .. } => .Null,
+        }
+        !(k is .Null)
+    } else {
+        false
+    }
+    (is_finished, "")
+}
+
+priv fn parse_status_code(line: str) -> Option<u64> {
+    let trimmed: str = line.trim()
+    let parts: Vec<str> = trimmed.split(" ")
+    if (parts.len() < 2) {
+        return .None
+    }
+    let n: u64 = parts.len()
+    loop (i: u64 = 1) {
+        if (i >= n) {
+            return .None
+        }
+        let tok: str = parts[i].trim()
+        if (!tok.is_empty()) {
+            return parse_u64_strict(tok)
+        }
+        continue(i + 1)
+    }
+}
+
+priv fn parse_http_response(raw: str,mut meter:Meter) -> str {
+    let lines: Vec<str> = raw.lines()
+    let total: u64 = lines.len()
+    let idx: u64 = 0
+    // Skip 1xx informational header blocks; reject non-2xx (including 3xx redirects).
+    loop () {
+        if (idx >= total) {
+            return "No HTTP response"
+        }
+        let status_line: str = lines[idx].trim()
+        idx += 1
+        let .Some(code) = parse_status_code(status_line) else {
+            return "Invalid HTTP status"
+        }
+        if (code < 100 || code >= 300) {
+            return "Gateway returned HTTP $code"
+        }
+        let found_blank: bool = loop () {
+            if (idx >= total) {
+                break false
+            }
+            let hline: str = lines[idx].trim()
+            idx += 1
+            if code>=200 {read_limit(hline,mut meter)}
+            if (hline.is_empty()) {
+                break true
+            }
+            continue()
+        }
+        if (!found_blank) {
+            return "Incomplete HTTP headers"
+        }
+        if (code >= 200) {
+            break
+        }
+        continue()
+    }
+    let out: str = ""
+    let data: str = ""
+    let plain: str = ""
+    let streaming: bool = false
+    let finished: bool = false
+    loop () {
+        if (idx >= total) {
+            break
+        }
+        let s: str = lines[idx]
+        idx += 1
+        let ts: str = s.trim()
+        if (!plain.is_empty() || (!streaming && ts.starts_with("{"))) {
+            plain.push(s)
+            plain.push("\n")
+        } else if (ts.is_empty()) {
+            if (!data.is_empty()) {
+                if (data.trim() == "[DONE]") {
+                    finished = true
+                    break
+                }
+                let (done, err) = decode_chat_payload(data, mut out,mut meter)
+                if (!err.is_empty()) {
+                    return err
+                }
+                if (done) {
+                    finished = true
+                }
+                data = ""
+            }
+        } else if (s.starts_with("data:")) {
+            streaming = true
+            let val: str = s[5..s.len()].clone().trim()
+            data.push(val)
+            data.push("\n")
+        }
+        continue()
+    }
+    if (!plain.is_empty()) {
+        let (_done, err) = decode_chat_payload(plain, mut out,mut meter)
+        if (!err.is_empty()) {
+            return err
+        }
+    } else if (!data.is_empty()) {
+        if (data.trim() == "[DONE]") {
+            finished = true
+        } else {
+            let (done, err) = decode_chat_payload(data, mut out,mut meter)
+            if (!err.is_empty()) {
+                return err
+            }
+            if (done) {
+                finished = true
+            }
+        }
+    }
+    if (streaming && !finished) {
+        return "Chat stream ended prematurely"
+    }
+    if (out.is_empty()) {
+        return "Gateway returned no text"
+    }
+    out
+}
+
+/// Call an OpenAI-compatible chat completions endpoint via curl.exe using direct argv and stdin JSON.
+/// API keys are referenced strictly by environment variable name (--variable %NAME --expand-header).
+/// Enforces HTTPS or loopback HTTP and forbids redirects.
+pub fn chat_api(env:std.sys.EnvMap,prior:Vec<Turn>,url: str, key_name: str, model: str, prompt: str,mut meter:Meter) -> str needs { std.sys.Process } {
+    let bad: str = validate_endpoint(url, key_name)
+    if (!bad.is_empty()) {
+        return bad
+    }
+    if (model.trim().is_empty() || prompt.is_empty()) {
+        return "Model and prompt are required"
+    }
+    if (!key_name.is_empty()) {
+        let .Some(key_val) = env.get(key_name) else {
+            return "Missing API key in $key_name"
+        }
+        if (!is_ascii_graphic_str(key_val)) {
+            return "Invalid API key in $key_name"
+        }
+    }
+    let .Some(sys_root) = env.get("SystemRoot") else {
+        return "Missing SystemRoot"
+    }
+    let curl_path: str = "$sys_root\\System32\\curl.exe"
+    let msgs: Vec<ChatMessage> = []
+    for turn in prior {msgs.push(ChatMessage{role:if turn.user {"user"}else{"assistant"},content:turn.text.clone()})}
+    msgs.push(ChatMessage { role: "user", content: prompt.clone() })
+    let req: ChatRequest = ChatRequest { model: model.clone(), messages: msgs, stream: false }
+    let body: str = std.json.encode(req)
+
+    let cmd: std.sys.Command = std.sys.command(curl_path)
+    std.sys.arg(mut cmd, "-q")
+    std.sys.arg(mut cmd, "--silent")
+    std.sys.arg(mut cmd, "--globoff")
+    std.sys.arg(mut cmd, "--no-buffer")
+    std.sys.arg(mut cmd, "--include")
+    std.sys.arg(mut cmd, "--suppress-connect-headers")
+    std.sys.arg(mut cmd, "--max-redirs")
+    std.sys.arg(mut cmd, "0")
+    std.sys.arg(mut cmd, "--connect-timeout")
+    std.sys.arg(mut cmd, "15")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "120")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "Content-Type: application/json")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "Accept: text/event-stream, application/json")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "Expect:")
+    std.sys.arg(mut cmd, "--data-binary")
+    std.sys.arg(mut cmd, "@-")
+    std.sys.arg(mut cmd, "--url")
+    std.sys.arg(mut cmd, url)
+    if (starts_with_ascii_ci(url, "http://")) {
+        std.sys.arg(mut cmd, "--noproxy")
+        std.sys.arg(mut cmd, "*")
+    }
+    if (!key_name.is_empty()) {
+        std.sys.arg(mut cmd, "--variable")
+        std.sys.arg(mut cmd, "%$key_name")
+        std.sys.arg(mut cmd, "--expand-header")
+        std.sys.arg(mut cmd, "Authorization: Bearer {{$key_name}}")
+    }
+
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: .Pipe,
+        stdout: .Capture,
+        stderr: .Null,
+        own_group: false,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let child: std.sys.IoChild = std.sys.spawn_io(cmd, opts) catch {
+        std.sys.IoError { kind, path } => return "Starting curl.exe: ${kind.message()} ($path)",
+    }
+    let body_bytes: Vec<u8> = std.bytes.of_str(body)
+    let write_err: str = try {
+        child.write_all(body_bytes)?
+        ""
+    } catch {
+        std.sys.IoError { kind, path: _ } => "Writing request: ${kind.message()}",
+    }
+    child.close_stdin()
+    let raw_bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    let read_err: str = loop () {
+        let got: u64 = child.read_stdout_some(mut raw_bytes) catch {
+            std.sys.IoError { kind, path: _ } => break "Reading response: ${kind.message()}",
+        }
+        if (got == 0) {
+            break ""
+        }
+        continue()
+    }
+    let exit_res: std.sys.Exit = child.close_exit() catch {
+        std.sys.IoError { kind, path: _ } => return "Waiting for curl.exe: ${kind.message()}",
+    }
+    match (exit_res) {
+        .Code { code } => {
+            if (code == 28) {
+                return "Gateway timed out"
+            }
+            if (code == 2) {
+                return "Check curl options. API keys require curl 8.3 or newer"
+            }
+            if (code != 0) {
+                return "Gateway transport failed (curl $code)"
+            }
+        },
+        _ => return "Gateway transport failed",
+    }
+    if (!write_err.is_empty()) {
+        return write_err
+    }
+    if (!read_err.is_empty()) {
+        return read_err
+    }
+    let raw: str = std.text.from_utf8_lossy(raw_bytes.view_of())
+    parse_http_response(raw,mut meter)
+}

@@ -1,0 +1,51 @@
+namespace vela
+
+struct Job {
+    prior:Vec<Turn> = []
+    kind:i32
+    provider:i32=0
+    prompt:str=""
+    model:str=""
+    url:str=""
+    key:str=""
+    edit:bool=false
+}
+fn execute(j:Job, env:std.sys.EnvMap,mut meter:Meter)->str needs {std.sys.Process}{
+    if j.kind<=3 {
+        let cmd=std.sys.command("git.exe")
+        for arg in ["--no-pager","--no-optional-locks","-c","core.fsmonitor=false"] {std.sys.arg(mut cmd,arg)}
+        if j.kind==1 {for arg in ["status","--short","--branch"] {std.sys.arg(mut cmd,arg)}}
+        if j.kind==2 {for arg in ["log","-20","--oneline"] {std.sys.arg(mut cmd,arg)}}
+        if j.kind==3 {for arg in ["worktree","list"] {std.sys.arg(mut cmd,arg)}}
+        std.sys.timeout(mut cmd,10000000000u64)
+        let out=std.sys.Process.run_status(cmd) catch {_=>return "Git is unavailable"}
+        if out.stdout=="" {return out.stderr.clone()}
+        return out.stdout.clone()
+    }
+    if j.provider>=3 {return chat_api(env,j.prior,j.url,j.key,j.model,j.prompt,mut meter)}
+    let bin=if j.provider==0 {"codex.exe"}else if j.provider==1 {"claude.exe"}else{"gemini.exe"}
+    let cmd=std.sys.command(bin)
+    if j.provider==0 {
+        for arg in ["exec","--json","--skip-git-repo-check","--color","never","-s",if j.edit {"workspace-write"}else{"read-only"}] {std.sys.arg(mut cmd,arg)}
+    }else if j.provider==1 {
+        for arg in ["--print","--permission-mode",if j.edit {"acceptEdits"}else{"plan"}] {std.sys.arg(mut cmd,arg)}
+    }else{
+        std.sys.arg(mut cmd,"--approval-mode")
+        std.sys.arg(mut cmd,if j.edit {"auto_edit"}else{"plan"})
+    }
+    if j.model!="" {std.sys.arg(mut cmd,"--model");std.sys.arg(mut cmd,j.model)}
+    if j.provider==0 {std.sys.arg(mut cmd,"-")}
+    let child=std.sys.spawn_io(cmd,std.sys.SpawnOptions{stdin:.Pipe,stdout:.Capture,stderr:.Null,own_group:false,reset_sigpipe:false,detached:false}) catch {_=>return "Cannot start $bin. Check PATH and sign in."}
+    let failed=try {child.write_all(std.bytes.of_str(j.prompt))?;false} catch {_=>true}
+    child.close_stdin()
+    let bytes=std.bytes.Bytes.new()
+    loop {
+        let n=child.read_stdout_some(mut bytes) catch {_=>break}
+        if n==0 {break}
+    }
+    let status=child.close_exit() catch {_=>return "Agent stopped unexpectedly"}
+    if failed || !(status is .Code{code:0}) {return "$bin failed. Check login and model."}
+    let raw=std.text.from_utf8_lossy(bytes.view_of())
+    if j.provider==0 {return codex_result(raw,mut meter)}
+    raw
+}
