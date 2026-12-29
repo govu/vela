@@ -1,0 +1,22 @@
+namespace vela
+
+@derive(std.Json)
+struct Reading { face:i32=0, spacing:i32=0, measure:i32=0 }
+
+fn valid_reading(p:Reading)->bool {
+    p.face>=0 && p.face<=2 && p.spacing>=0 && p.spacing<=2 && p.measure>=0 && p.measure<=2
+}
+
+fn load_reading(path:str)->Reading needs {std.sys.Fs}{
+    if path=="" {return Reading{}}
+    let text=std.sys.Fs.read_text("$path.reading") catch {_=>return Reading{}}
+    let p=std.json.decode<Reading>(text) catch {_=>return Reading{}}
+    if !valid_reading(p) {return Reading{}}
+    p
+}
+
+fn save_reading(path:str,p:Reading)->bool needs {std.sys.Fs}{
+    if path=="" || !valid_reading(p) {return false}
+    std.sys.Fs.write_atomic("$path.reading",std.bytes.of_str(std.json.encode(p))) catch {_=>return false}
+    true
+}

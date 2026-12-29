@@ -2,10 +2,11 @@ namespace vela
 
 fn mark(s:State,mut v:ui.View<Msg>,n:i32){
     if n<0 || n>=20 {return}
-    let img=s.marks[n.to_u64()]
-    if img.is_none(){return}
     let light=s.theme==3 || s.theme==5 || (s.page==0 && s.history.len()==0 && !s.expanded)
-    let box=v.style(ui.Style{radius:6.0,pad:ui.Insets.all(3.0),bg:.Some(ui.Color.from_rgb(0x202025u32,if light {1.0}else{0.0}))})
+    let slot=if light {n+20}else{n}
+    let img=s.marks[slot.to_u64()]
+    if img.is_none(){return}
+    let box=v.style(ui.Style{pad:ui.Insets.all(3.0)})
     v.row("mark",ui.Box{w:.Hug,style:box}) {mut v =>
         v.image("logo",ui.Size{w:17.0,h:17.0},img)
     }
@@ -19,31 +20,37 @@ fn provider_row(s:State,mut v:ui.View<Msg>,i:i32){
         v.text("label",provider_name(i),v.style(paint(s,if selected{4}else{5},14.0)))
     }
 }
-fn gauge(s:State,mut v:ui.View<Msg>,label:str,value:u64,limit:u64,width:f32){
+fn gauge(s:State,mut v:ui.View<Msg>,label:str,value:u64,limit:u64,width:f32,progress:f32){
     if limit==0 || value>limit {return}
     let ratio=value.to_f32()/limit.to_f32()
     let pct=(ratio*100.0+0.5).to_i32()
-    v.col(label,ui.Box{gap:8.0}) {mut v =>
-        v.row("labels",ui.Box{align:.Center,gap:10.0}) {mut v =>
-            v.text("label",label,v.style(paint(s,4,14.0)))
-            v.space()
-            v.text("count","$value / $limit",v.style(paint(s,5,13.0)))
-            v.text("percent","$pct%",v.style(paint(s,4,14.0)))
+    let side=if width>510.0 {156.0}else{110.0}
+    let bar=width-side-44.0
+    let shell=v.style(ui.Style{border:.Some(ink(s,5).with_alpha(0.15)),border_w:1.0,radius:12.0,pad:ui.Insets.all(16.0)})
+    v.row(label,ui.Box{gap:12.0,align:.Center,style:shell}) {mut v =>
+        v.col("metric",ui.Box{w:.Fixed(side),gap:4.0}) {mut v =>
+            v.text("label",label,v.style(paint(s,5,14.0)))
+            v.text("percent","$pct%",v.style(ui.Style{font:ui.Font.sized(29.0,s.medium),color:.Some(ink(s,4))}))
         }
-        v.row("bar",ui.Box{h:.Fixed(12.0),style:v.style(ui.Style{bg:.Some(ink(s,3)),radius:6.0})}) {mut v =>
-            if value>0 {
-                v.row("fill",ui.Box{w:.Fixed(width*ratio),h:.Fixed(12.0),style:v.style(ui.Style{bg:.Some(ink(s,6)),radius:6.0,animate:s.animated,transition:if s.animated {.Curve(motion.GLIDE.enter)}else{.Snap}})}) {mut v =>v.space()}
+        v.col("plot",ui.Box{gap:7.0}) {mut v =>
+            let target=ratio*bar
+            let size=if s.animated {v.spring("amount",target,motion.GLIDE)*progress}else{target}
+            v.row("bar",ui.Box{h:.Fixed(24.0),style:v.style(ui.Style{bg:.Some(ink(s,3)),radius:6.0,clip_children:true})}) {mut v =>
+                if size>0.0 {
+                    v.row("fill",ui.Box{w:.Fixed(size),h:.Fixed(24.0),style:v.style(ui.Style{bg:.Some(ink(s,6).with_alpha(0.78)),radius:6.0})}) {mut v =>v.space()}
+                }
             }
+            v.text("count","$value / $limit",v.style(ui.Style{font:ui.Font.sized(12.0,s.mono),color:.Some(ink(s,5))}))
         }
     }
 }
-fn usage_view(s:State,mut v:ui.View<Msg>,width:f32){
+fn usage_view(s:State,mut v:ui.View<Msg>,width:f32,progress:f32){
     let w=if width>750.0 {750.0}else{width}
     let muted=v.style(paint(s,5,14.0))
     let strong=v.style(ui.Style{font:ui.Font.sized(18.0,s.medium),color:.Some(ink(s,4))})
     v.scroll("usage",ui.Box{h:.Fill}) {mut v =>
         v.col("align",ui.Box{align:.Center}) {mut v =>
-            v.col("report",ui.Box{w:.Fixed(w),gap:21.0}) {mut v =>
+            v.col("report",ui.Box{w:.Fixed(w),gap:18.0}) {mut v =>
                 v.row("switch",ui.Box{align:.Center,gap:4.0}) {mut v =>
                     v.text("workspace",s.project,muted)
                     v.space()
@@ -67,8 +74,8 @@ fn usage_view(s:State,mut v:ui.View<Msg>,width:f32){
                                 let sum=m.input+m.output
                                 if sum>0 {
                                     v.text("total","$sum tokens",strong)
-                                    gauge(s,mut v,"Input",m.input,sum,w)
-                                    gauge(s,mut v,"Output",m.output,sum,w)
+                                    gauge(s,mut v,"Input",m.input,sum,w,progress)
+                                    gauge(s,mut v,"Output",m.output,sum,w,progress)
                                     v.text("coverage","Usage received for ${m.measured} of ${m.calls} attempts",muted)
                                 }else{v.text("none","No token counts reported",muted)}
                             }else if s.metric==1 {
@@ -80,8 +87,8 @@ fn usage_view(s:State,mut v:ui.View<Msg>,width:f32){
                             }else{
                                 let rq=m.requests_left>0 && m.requests>0 && m.requests_left-1<=m.requests
                                 let tk=m.tokens_left>0 && m.tokens>0 && m.tokens_left-1<=m.tokens
-                                if rq {gauge(s,mut v,"Requests left",m.requests_left-1,m.requests,w)}
-                                if tk {gauge(s,mut v,"Tokens left",m.tokens_left-1,m.tokens,w)}
+                                if rq {gauge(s,mut v,"Requests left",m.requests_left-1,m.requests,w,progress)}
+                                if tk {gauge(s,mut v,"Tokens left",m.tokens_left-1,m.tokens,w,progress)}
                                 if !rq && !tk {v.text("no-limits","No rate limits reported",muted)}
                             }
                             rule(s,mut v,"bottom")

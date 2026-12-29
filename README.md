@@ -35,7 +35,7 @@ The build uses the dependency revisions in native/package.lock. Python is only n
 
 ## Customize
 
-Choose one of eight palettes, adjust conversation type size or reduce motion. For a custom build, change native/palette.blood or replace Sky.png. Provider art is mapped in [marks/SOURCES.md](marks/SOURCES.md).
+Choose one of eight palettes, choose Geist, system or Geist Mono, adjust line spacing and reading width or reduce motion. For a custom build, change native/palette.blood or replace Sky.png. Provider art is mapped in [marks/SOURCES.md](marks/SOURCES.md).
 
 ![Appearance](docs/blood-appearance.png)
 

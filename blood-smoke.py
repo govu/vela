@@ -46,6 +46,10 @@ with tempfile.TemporaryDirectory() as tmp:
             snap('blood-appearance')
             click(280,273)
             snap('blood-forest')
+            click(820,339)
+            click(882,387)
+            click(755,435)
+            snap('blood-reading')
             click(1010,48)
             click(283,382)
             snap('blood-providers')
@@ -73,6 +77,8 @@ with tempfile.TemporaryDirectory() as tmp:
         path,=Path(tmp).glob('VelaBlood/*.json')
         data=json.loads(path.read_text(encoding='utf8'))
         assert data['theme']==4,data['theme']
+        reading=json.loads(Path(str(path)+'.reading').read_text())
+        assert reading==dict(face=2,spacing=2,measure=1),reading
         if not step:
             data['provider']=5
             data['profiles'][5]=dict(model='local',url=f'http://127.0.0.1:{server.server_port}/v1/chat/completions',key='')

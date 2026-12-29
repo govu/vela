@@ -1,10 +1,12 @@
 namespace vela
 
-enum Msg { Metric(i32), Page(i32), Theme(i32), Provider(i32), Input(str), Model(str), Url(str), Key(str), New, Thread(i32), Toggle, Send, Run, Save, SetMotion(bool), Size, Fold, Test }
+enum Msg { Face(i32), Spacing(i32), Measure(i32), Metric(i32), Page(i32), Theme(i32), Provider(i32), Input(str), Model(str), Url(str), Key(str), New, Thread(i32), Toggle, Send, Run, Save, SetMotion(bool), Size, Fold, Test }
 struct State {
     meters:Vec<Meter> = []
     marks:Vec<ui.ImageId> = []
     metric:i32=0
+    reading:Reading=Reading{}
+    mono:u8=ui.FACE_MONO
     active:i32=0
     page: i32 = 0
     theme: i32 = 0
@@ -77,14 +79,21 @@ fn draw(s:State, mut v:ui.View<Msg>){
     let base = v.style(ui.Style { bg:.Some(ink(s,1)),animate:s.animated,transition:if s.animated {.Curve(motion.SWIFT.enter)}else{.Snap} })
     let muted = v.style(paint(s,5,13.0))
     let title = v.style(ui.Style{font:ui.Font.sized(21.0,s.medium),color:.Some(ink(s,4))})
-    let body = v.style(paint(s,4,s.size.to_f32()))
+    let reading_face=if s.reading.face==0 {s.face}else if s.reading.face==1 {ui.FACE_REGULAR}else{s.mono}
+    let pitch=s.size.to_f32()*if s.reading.spacing==0 {1.5}else if s.reading.spacing==1 {1.3}else{1.8}
+    let body=v.style(ui.Style{font:ui.Font{line_height:pitch,..ui.Font.sized(s.size.to_f32(),reading_face)},color:.Some(ink(s,4))})
+    let panel=if s.animated {v.spring("report",if s.page==6 {1.0}else{0.0},motion.SETTLE)}else{1.0}
     let glide=ui.Style{animate:s.animated,fade_enter:s.animated,fade_exit:s.animated,transition:if s.animated {.Curve(motion.GLIDE.enter)}else{.Snap}}
-    let nav = v.style(ui.Style { bg:.Some(ink(s,0)),pad:ui.Insets.all(18.0),..glide })
-    let pane = v.style(ui.Style { pad:ui.Insets.all(30.0),..glide })
+    let nav = v.style(ui.Style { bg:.Some(ink(s,0)),pad:ui.Insets.all(18.0) })
+    let slide=v.style(ui.Style{clip_children:true,bg:.Some(ink(s,0))})
+    let pane = v.style(ui.Style { pad:ui.Insets.all(30.0),fade_enter:s.animated,transition:if s.animated {.Curve(motion.LEAD.enter)}else{.Snap} })
     let composer = v.style(ui.Style { bg:.Some(ink(s,2)),radius:18.0,pad:ui.Insets.all(15.0) })
     let send = v.style(ui.Style { bg:.Some(ink(s,4)),radius:9.0,pad:ui.Insets.all(10.0),..paint(s,1,14.0) })
     let width=v.width()
     let height=v.height()
+    let visible=s.expanded && (width>845.0 || s.page==0)
+    let goal=if visible {228.0}else{0.0}
+    let rail=if s.animated {v.spring("navigation",goal,motion.SWIFT)}else{goal}
     let home=s.page==0 && s.history.len()==0 && !s.expanded
     if home {
         let light=ui.Color.from_rgb(0xfffefbu32,0.97)
@@ -136,7 +145,8 @@ fn draw(s:State, mut v:ui.View<Msg>){
         v.key(.Enter,ui.Mods{ctrl:true},.Send)
         v.key(.Escape,ui.Mods {},.Page(0))
         v.key(.Char { ch:110u32 },ui.Mods { ctrl:true },.New)
-        if s.expanded && (width>845.0 || s.page==0) {
+        if rail>0.5 {
+            v.row("clip",ui.Box{w:.Fixed(rail),h:.Fill,style:slide}) {mut v =>
             v.col("side",ui.Box{w:.Fixed(228.0),h:.Fill,gap:9.0,style:nav}) { mut v =>
                 v.row("brand-row",ui.Box{align:.Center}) {mut v =>v.text("brand","Vela",title);v.space();btn(s,mut v,"collapse","‹",false,.Fold)}
                 if s.project!="Vela" {v.text("root",s.project,muted)}
@@ -150,6 +160,7 @@ fn draw(s:State, mut v:ui.View<Msg>){
                             let label=if n==s.thread && s.history.len()>0 {s.history[0].text.clone()}else if log.len()>0 {log[0].text.clone()}else{"Thread $n"}
                             v.row("thread$n",ui.Box{h:.Fixed(36.0),style:v.style(ui.Style{pad:ui.Insets.all(9.0),radius:8.0,clip_children:true,bg:.Some(if n==s.thread {ink(s,3)}else{ink(s,0)}),hover_bg:.Some(ink(s,3)),..glide})}) {mut v =>
                                 v.on_click(.Thread(n))
+                                if n==s.thread && s.busy {v.text("working","● ",v.style(paint(s,6,12.0)))}
                                 v.text_box("label",label,.Fill,.Fixed(18.0),v.style(paint(s,if n==s.thread {4}else{5},14.0)))
                             }
                         }
@@ -163,6 +174,7 @@ fn draw(s:State, mut v:ui.View<Msg>){
                 navigation(s,mut v,"appearance","","Appearance",5)
             }
         }
+        }
         if width<610.0 && s.expanded && s.page==0 {return}
         v.col("main${s.page}",ui.Box{h:.Fill,style:pane,gap:18.0}) { mut v =>
             v.row("head",ui.Box{align:.Center,gap:14.0}) { mut v =>
@@ -173,8 +185,9 @@ fn draw(s:State, mut v:ui.View<Msg>){
                 if s.page!=0 { btn(s,mut v,"back","Back to thread",false,.Page(0)) }
             }
             if s.page==0 {
-                let room=width-if s.expanded && (width>845.0 || s.page==0) {288.0}else{60.0}
-                let measure=if room>736.0 {736.0}else{room}
+                let room=width-rail-60.0
+                let max_width=if s.reading.measure==0 {736.0}else if s.reading.measure==1 {600.0}else{960.0}
+                let measure=if room>max_width {max_width}else{room}
                 v.col("conversation",ui.Box{align:.Center,h:.Fill,gap:14.0}) {mut v =>
                 if s.history.len()==0 { v.space() } else {
                     v.scroll("log",ui.Box{h:.Fill,w:.Fixed(measure)}) {mut v =>
@@ -208,7 +221,7 @@ fn draw(s:State, mut v:ui.View<Msg>){
                         btn(s,mut v,"provider",provider_name(s.provider),false,.Page(4))
                         if s.provider<3 { btn(s,mut v,"permission",if s.edit {"Allow edits"}else{"Read only"},s.edit,.Toggle) } else { v.text("scope","Chat only",muted) }
                         v.space()
-                        v.text("hint","Ctrl + Enter",muted)
+                        if measure>500.0 {v.text("hint","Ctrl + Enter",muted)}
                         v.button_styled("send",if s.busy {""}else{""},v.style(ui.Style{bg:.Some(ink(s,4)),color:.Some(ink(s,1)),font:ui.Font.sized(17.0,s.icons),pad:ui.Insets.all(10.0),radius:19.0}),.Send)
                     }
                 }
@@ -251,15 +264,15 @@ fn draw(s:State, mut v:ui.View<Msg>){
                     }
                 }
             } else if s.page==6 {
-                usage_view(s,mut v,width-if s.expanded && width>845.0 {288.0}else{60.0})
+                usage_view(s,mut v,width-rail-60.0,panel)
             } else if s.page==5 {
-                let available=width-if s.expanded && (width>845.0 || s.page==0) {288.0}else{60.0}
+                let available=width-rail-60.0
                 let measure=if available>712.0 {712.0}else{available}
                 let cols:i32=if measure<490.0 {2}else{4}
                 v.scroll("options",ui.Box{h:.Fill}) {mut v =>
                     v.col("center",ui.Box{align:.Center}) {mut v =>
-                        v.col("preferences",ui.Box{w:.Fixed(measure),gap:18.0}) {mut v =>
-                            v.text("section","Workspace theme",body)
+                        v.col("preferences",ui.Box{w:.Fixed(measure),gap:12.0}) {mut v =>
+                            v.text("section","Workspace theme",muted)
                             let names:[str;8]=["Graphite","Midnight","Clay","Porcelain","Forest","Linen","Ink","Dusk"]
                             let rows:i32=8/cols
                             for j in 0..rows {
@@ -283,20 +296,37 @@ fn draw(s:State, mut v:ui.View<Msg>){
                                     }
                                 }
                             }
-                            v.row("type",ui.Box{align:.Center}) {mut v =>
-                                v.text("font","Conversation text",body)
+                            v.row("type",ui.Box{align:.Center,gap:4.0}) {mut v =>
+                                v.text("font","Typeface",muted)
                                 v.space()
-                                btn(s,mut v,"size","Geist    ${s.size} px   ›",false,.Size)
+                                btn(s,mut v,"geist","Geist",s.reading.face==0,.Face(0))
+                                btn(s,mut v,"system","System",s.reading.face==1,.Face(1))
+                                btn(s,mut v,"mono","Mono",s.reading.face==2,.Face(2))
+                                btn(s,mut v,"size","${s.size} px   ›",false,.Size)
+                            }
+                            v.row("spacing",ui.Box{align:.Center}) {mut v =>
+                                v.text("label","Line spacing",muted)
+                                v.space()
+                                btn(s,mut v,"tight","Compact",s.reading.spacing==1,.Spacing(1))
+                                btn(s,mut v,"normal","Regular",s.reading.spacing==0,.Spacing(0))
+                                btn(s,mut v,"airy","Relaxed",s.reading.spacing==2,.Spacing(2))
+                            }
+                            v.row("width",ui.Box{align:.Center}) {mut v =>
+                                v.text("label","Reading width",muted)
+                                v.space()
+                                btn(s,mut v,"narrow","Narrow",s.reading.measure==1,.Measure(1))
+                                btn(s,mut v,"regular","Standard",s.reading.measure==0,.Measure(0))
+                                btn(s,mut v,"wide","Wide",s.reading.measure==2,.Measure(2))
                             }
                             v.row("motion",ui.Box{align:.Center}) {mut v =>
-                                v.text("motion-label","Interface motion",body)
+                                v.text("motion-label","Interface motion",muted)
                                 v.space()
                                 btn(s,mut v,"animate","Smooth",s.animated,.SetMotion(true))
                                 btn(s,mut v,"reduce","Reduced",!s.animated,.SetMotion(false))
                             }
                             v.text("preview-label","Preview",muted)
                             v.col("demo",ui.Box{style:composer,gap:10.0}) {mut v =>
-                                v.text("sample-message","The workspace is ready. What would you like to change?",body)
+                                v.text_box("sample-message","The build passed. I found two files to review.\nOpen Changes to inspect the working tree.",.Fill,.Hug,body)
                                 v.row("footer",ui.Box{align:.Center}) {mut v =>
                                     v.text("agent",provider_name(s.provider),muted)
                                     v.space()
@@ -360,6 +390,9 @@ fn on(jobs:std.sync.Channel<Job>, replies:std.sync.Channel<Reply>,mut s:State, m
             }
             .Err(_)=>cmds.after(std.time.millis(30),.Run)
         }
+        .Face(i)=>s.reading.face=i
+        .Spacing(i)=>s.reading.spacing=i
+        .Measure(i)=>s.reading.measure=i
         .Metric(i)=>s.metric=i
         .Theme(i) => s.theme=i
         .Provider(i) => {if !s.busy {s.note=""; choose(mut s,i) }}
@@ -412,10 +445,13 @@ pub fn main()->u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
         let dir=std.path.parent_in(.Windows,exe) catch {_=>"."}
         let state=State {art:artwork(mut sh,dir,"Sky.png")}
         for i in 0..20i32 {state.marks.push(artwork(mut sh,dir,"marks/$i.png"))}
+        for i in 0..20i32 {state.marks.push(artwork(mut sh,dir,"marks/light/$i.png"))}
+        if sh.font(19u8,std.path.join(dir,"fonts/GeistMono.ttf"),ui.FACE_REGULAR){state.mono=19u8}
         if sh.font(16u8,std.path.join(dir,"fonts/Geist.ttf"),ui.FACE_REGULAR){state.face=16u8}
         if sh.font(17u8,"Segoe Fluent Icons",ui.FACE_REGULAR){state.icons=17u8}
         if sh.font(18u8,std.path.join(dir,"fonts/Geist-Medium.ttf"),ui.FACE_MEDIUM){state.medium=18u8}
         let path=restore_session(mut state)
+        state.reading=load_reading(path)
         state.meters=load_usage(path)
         if path=="" {state.note="Unable to load session. Changes will not be saved."}
         let scene=ui.Scene.new<Msg>(1120.0,740.0)
@@ -439,6 +475,7 @@ pub fn main()->u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
             jobs.close_drain(|move j:Job|{})
             replies.close_drain(|move r:Reply|{})
         }
+        if !save_reading(path,state.reading){return 5u8}
         if !save_session(mut state,path) {return 3u8}
         std.sys.Fs.write_atomic("$path.usage",std.bytes.of_str(std.json.encode(state.meters))) catch {_=>return 4u8}
         0u8
