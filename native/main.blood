@@ -9,7 +9,7 @@ struct State {
     mono:u8=ui.FACE_MONO
     active:i32=0
     page: i32 = 0
-    theme: i32 = 0
+    theme: i32 = 4
     provider: i32 = 0
     thread: i32 = 1
     count: i32 = 1
@@ -29,6 +29,7 @@ struct State {
     drafts:Vec<str> = [""]
     animated: bool = true
     expanded: bool = false
+    logo:ui.ImageId = ui.ImageId.none()
     art:ui.ImageId = ui.ImageId.none()
     size: i32 = 15
     face: u8 = 0
@@ -107,13 +108,17 @@ fn draw(s:State, mut v:ui.View<Msg>){
             if !s.art.is_none(){v.image("lake",ui.Size{w:width,h:height},s.art)}
             v.col("front",ui.Box{h:.Fill,align:.Center,style:pane}) {mut v =>
                 v.key(.Char{ch:117u32},ui.Mods{ctrl:true},.Page(6))
-        v.key(.Enter,ui.Mods{ctrl:true},.Send)
+                v.key(.Enter,ui.Mods{ctrl:true},.Send)
                 v.row("top",ui.Box{align:.Center,gap:10.0}) {mut v =>
                     tool(s,mut v,"threads","","",.Fold)
                     tool(s,mut v,"new","","",.New)
                     tool(s,mut v,"prefs","","",.Page(5))
                     tool(s,mut v,"usage","","Usage",.Page(6))
                     v.space()
+                    if width>500.0 && !s.logo.is_none(){
+                        v.image("sail",ui.Size{w:28.0,h:28.0},s.logo)
+                        v.text("wordmark","Vela",v.style(ui.Style{font:ui.Font.sized(20.0,s.medium),color:.Some(dark)}))
+                    }
                 }
                 v.space()
                 v.col("sheet",ui.Box{w:.Fixed(cw),style:card,gap:12.0}) {mut v =>
@@ -148,7 +153,7 @@ fn draw(s:State, mut v:ui.View<Msg>){
         if rail>0.5 {
             v.row("clip",ui.Box{w:.Fixed(rail),h:.Fill,style:slide}) {mut v =>
             v.col("side",ui.Box{w:.Fixed(228.0),h:.Fill,gap:9.0,style:nav}) { mut v =>
-                v.row("brand-row",ui.Box{align:.Center}) {mut v =>v.text("brand","Vela",title);v.space();btn(s,mut v,"collapse","‹",false,.Fold)}
+                v.row("brand-row",ui.Box{align:.Center,gap:9.0}) {mut v =>if !s.logo.is_none(){v.image("sail",ui.Size{w:28.0,h:28.0},s.logo)};v.text("brand","Vela",title);v.space();btn(s,mut v,"collapse","‹",false,.Fold)}
                 if s.project!="Vela" {v.text("root",s.project,muted)}
                 btn(s,mut v,"new","+   New thread",false,.New)
                 v.text("recent","Conversations",muted)
@@ -273,7 +278,7 @@ fn draw(s:State, mut v:ui.View<Msg>){
                     v.col("center",ui.Box{align:.Center}) {mut v =>
                         v.col("preferences",ui.Box{w:.Fixed(measure),gap:12.0}) {mut v =>
                             v.text("section","Workspace theme",muted)
-                            let names:[str;8]=["Graphite","Midnight","Clay","Porcelain","Forest","Linen","Ink","Dusk"]
+                            let names:[str;8]=["Graphite","Midnight","Clay","Porcelain","Pine","Linen","Ink","Dusk"]
                             let rows:i32=8/cols
                             for j in 0..rows {
                                 v.row("row${j}",ui.Box{gap:12.0}) {mut v =>
@@ -443,7 +448,7 @@ pub fn main()->u8 needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
         defer sh.close()
         let exe=match std.sys.Env.arg(0u64){.Some(a)=>a,_=>"."}
         let dir=std.path.parent_in(.Windows,exe) catch {_=>"."}
-        let state=State {art:artwork(mut sh,dir,"Sky.png")}
+        let state=State {logo:artwork(mut sh,dir,"brand/64.png"),art:artwork(mut sh,dir,"Sky.png")}
         for i in 0..20i32 {state.marks.push(artwork(mut sh,dir,"marks/$i.png"))}
         for i in 0..20i32 {state.marks.push(artwork(mut sh,dir,"marks/light/$i.png"))}
         if sh.font(19u8,std.path.join(dir,"fonts/GeistMono.ttf"),ui.FACE_REGULAR){state.mono=19u8}

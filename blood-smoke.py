@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.1)
         assert wins
         h=wins[0]
+        assert g.SendMessage(h,127,1,0) or g.GetClassLong(h,-14), "Missing application icon"
         def snap(name):
             time.sleep(.55)
             _,_,w,b=g.GetClientRect(h)
@@ -44,6 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
             snap('blood-home')
             click(127,45)
             snap('blood-appearance')
+            click(460,160)
+            snap("blood-midnight")
             click(280,273)
             snap('blood-forest')
             click(820,339)

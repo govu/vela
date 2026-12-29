@@ -9,7 +9,7 @@ A native Windows workspace for running local coding agents and chatting with mod
 ## First session
 
 1. Install Git and sign in to a supported local CLI (Codex, Claude Code or Gemini CLI). Alternatively run an OpenAI-compatible server such as Ollama.
-2. [Build from source](#build-from-source) or extract the [portable archive](https://github.com/govu/vela/releases). Keep fonts, marks and Sky.png beside the executable.
+2. [Build from source](#build-from-source) or extract the [portable archive](https://github.com/govu/vela/releases). Keep brand, fonts, marks and Sky.png beside the executable.
 3. Open PowerShell in a trusted project directory. Run `& "C:\path\to\VelaBlood.exe"`. The current directory determines where agents run.
 4. Select the provider name. For HTTP, enter your model ID and the **name** of an environment variable for the key. Keep secrets out of the URL. Save and press Ctrl+Enter to send.
 
@@ -23,7 +23,7 @@ Open **Usage** with Ctrl+U. The current folder has its own counters. Vela reads 
 
 ## Build from source
 
-Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), LLVM with Clang and lld-link, Visual Studio C++ build tools and a Windows SDK. See [Windows prerequisites](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md).
+Install Python 3, [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25), LLVM with Clang and lld-link, Visual Studio C++ build tools and a Windows SDK. See [Windows prerequisites](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md).
 
 ```powershell
 git clone https://github.com/govu/vela.git
@@ -31,7 +31,7 @@ Set-Location vela
 cmd /c .\build-blood.cmd
 ```
 
-The build uses the dependency revisions in native/package.lock. Python is only needed for the optional private desktop smoke test. Install Pillow and pywin32, then run `python headless.py blood`. This test needs a Windows graphics session and a 1120 by 740 client area. It uses a temporary profile, a loopback fixture and a separate desktop.
+The build uses the dependency revisions in native/package.lock. Python 3 embeds the Windows icon during packaging. Install Pillow and pywin32, then run `python headless.py blood`. This test needs a Windows graphics session and a 1120 by 740 client area. It uses a temporary profile, a loopback fixture and a separate desktop.
 
 ## Customize
 
